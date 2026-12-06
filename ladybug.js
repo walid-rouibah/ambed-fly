@@ -1,1782 +1,412 @@
-import * as Main from 'resource:///org/gnome/shell/ui/main.js';
-import St from 'gi://St';
-import Gio from 'gi://Gio';
+import {SpriteCreature} from './creature.js';
+import {
+    RAD, angleDiff, clamp, decay, edgeSteer, random, stepFactor,
+} from './util.js';
 
-export class Ladybug {
+const ICON_SIZE = 30;
 
-    constructor(extension) {
-        this.dir = extension.dir;
+// Pointer closer than this always scares the ladybug.
+const TOUCH_DISTANCE = 78;
+// Within this range a fast approaching pointer does too.
+const ALERT_DISTANCE = 170;
+const ALERT_SPEED = 320;
 
-        const assets = this.dir.get_child('assets');
-        const walking = assets.get_child('ladybugs_1');
-        const flying = assets.get_child('ladybugs_2');
+const FLIGHT_MARGIN = 90;
+const EDGE_INFLUENCE = 150;
 
-        this.walkFrames = [
-            walking.get_child('ladybug_1.png').get_path(),
-            walking.get_child('ladybug_2.png').get_path(),
-            walking.get_child('ladybug_3.png').get_path(),
-        ];
+function smootherstep(t) {
+    return t * t * t * (t * (t * 6 - 15) + 10);
+}
 
-        this.flightFrames = [
-            flying.get_child('ladybug_1.png').get_path(),
-            flying.get_child('ladybug_2.png').get_path(),
-            flying.get_child('ladybug_3.png').get_path(),
-        ];
+function bezier(t, p0, p1, p2, p3) {
+    const u = 1 - t;
+    return u * u * u * p0 + 3 * u * u * t * p1 + 3 * u * t * t * p2 + t * t * t * p3;
+}
 
-        this.wingFrames = [
-            flying.get_child('ladybug_01.png').get_path(),
-            flying.get_child('ladybug_02.png').get_path(),
-            flying.get_child('ladybug_03.png').get_path(),
-        ];
+/**
+ * A ladybug that strolls around, stops now and then, and takes off when
+ * the pointer gets too close - or sometimes just because it feels like it.
+ */
+export class Ladybug extends SpriteCreature {
+    constructor(world, frames) {
+        super(world, 'ladybug', frames.walk[0], ICON_SIZE);
 
-        this.walkIcons = this.walkFrames.map(
-            path => Gio.FileIcon.new(
-                Gio.File.new_for_path(path)
-            )
-        );
+        this.collisionRadius = 17;
 
-        this.flightIcons = this.flightFrames.map(
-            path => Gio.FileIcon.new(
-                Gio.File.new_for_path(path)
-            )
-        );
+        this._frames = frames;
+        this._state = 'walking';
+        this._frame = 0;
+        this._frameTimer = 0;
 
-        this.wingIcons = this.wingFrames.map(
-            path => Gio.FileIcon.new(
-                Gio.File.new_for_path(path)
-            )
-        );
+        this._speed = 1.05;
+        this._targetSpeed = 1.25;
+        this._turnRate = 0;
+        this._drift = 0;
+        this._driftTarget = 0;
 
-        this.WALK_SIZE = 30;
-        this.FLIGHT_SIZE = 30;
+        this._turnTimer = 0;
+        this._speedTimer = 0;
+        this._pauseTimer = 0;
+        this._walkedFor = 0;
 
-        this.container = new St.Bin({
-            reactive: false,
-        });
-
-        this.container.set_size(
-            this.WALK_SIZE,
-            this.WALK_SIZE
-        );
-
-        this.container.set_pivot_point(
-            0.5,
-            0.5
-        );
-
-        this.icon = new St.Icon({
-            gicon: this.walkIcons[0],
-            icon_size: this.WALK_SIZE,
-            reactive: false,
-        });
-
-        this.icon.set_pivot_point(
-            0.5,
-            0.5
-        );
-
-        this.container.set_child(this.icon);
-
-        Main.layoutManager.addChrome(
-            this.container
-        );
-
-        this.monitor =
-            Main.layoutManager.primaryMonitor;
-
-        this.posX =
-            this.monitor.x +
-            100 +
-            Math.random() *
-            Math.max(
-                1,
-                this.monitor.width - 200
-            );
-
-        this.posY =
-            this.monitor.y +
-            100 +
-            Math.random() *
-            Math.max(
-                1,
-                this.monitor.height - 200
-            );
-
-        this.angle =
-            Math.random() * 360;
-
-        this.speed =
-            1.05;
-
-        this.targetSpeed =
-            1.25;
-
-        this.angularVelocity =
-            0;
-
-        this.targetAngularVelocity =
-            0;
-
-        this.wanderForce =
-            0;
-
-        this.wanderTarget =
-            0;
-
-        this.directionTimer =
-            0;
-
-        this.speedTimer =
-            0;
-
-        this.pointerX =
-            0;
-
-        this.pointerY =
-            0;
-
-        this.previousPointerX =
-            0;
-
-        this.previousPointerY =
-            0;
-
-        this.pointerSpeed =
-            0;
-
-        this.CHASE_POINTER_SPEED =
-            35;
-
-        this.state =
-            'walking';
-
-        this.frameIndex =
-            0;
-
-        this.animationTime =
-            0;
-
-        this.flightStartX =
-            0;
-
-        this.flightStartY =
-            0;
-
-        this.flightControlX =
-            0;
-
-        this.flightControlY =
-            0;
-
-        this.flightControl2X =
-            0;
-
-        this.flightControl2Y =
-            0;
-
-        this.flightTargetX =
-            0;
-
-        this.flightTargetY =
-            0;
-
-        this.flightProgress =
-            0;
-
-        this.flightDuration =
-            0.34;
-
-        this.flightAngle =
-            this.angle;
-
-        this.isBeingChased =
-            false;
-
-        this.flightEscapeQueued =
-            false;
-
-        this.MOUSE_TRIGGER_DISTANCE =
-            78;
-
-        this.FLIGHT_MIN_DISTANCE =
-            340;
-
-        this.FLIGHT_MAX_DISTANCE =
-            520;
-
-        this.CHASE_DISTANCE =
-            150;
-
-        this.collisionRadius =
-            17;
-
-        this.container.set_position(
-            this.posX,
-            this.posY
-        );
+        this._flight = {
+            x0: 0, y0: 0, x1: 0, y1: 0,
+            c1x: 0, c1y: 0, c2x: 0, c2y: 0,
+            progress: 0, duration: 0.4, angle: 0,
+        };
     }
 
-    update(now, dt) {
-        if (!this.container)
-            return;
+    update() {
+        const {dt, k} = this.world;
 
-        this._updatePointer();
+        if (this._state === 'walking')
+            this._decide(dt);
 
-        this._updateState(now);
+        this._animate(dt);
 
-        this._updateAnimation(dt);
-
-        if (this.state === 'walking') {
-            this._moveWalking(dt);
-        } else if (this.state === 'opening') {
-            this._moveOpening(dt);
-        } else if (this.state === 'flying') {
-            this._moveFlying(dt);
-        } else if (this.state === 'closing') {
-            this._moveClosing(dt);
-        }
-
-        this.keepInsideMonitor();
-
-        this.applyPosition();
-    }
-
-    _updatePointer() {
-        const [
-            x,
-            y,
-        ] = global.get_pointer();
-
-        const dx =
-            x -
-            this.previousPointerX;
-
-        const dy =
-            y -
-            this.previousPointerY;
-
-        this.pointerSpeed =
-            Math.hypot(
-                dx,
-                dy
-            );
-
-        this.pointerX =
-            x;
-
-        this.pointerY =
-            y;
-
-        this.previousPointerX =
-            x;
-
-        this.previousPointerY =
-            y;
-    }
-
-    _updateState(now) {
-        if (this.state === 'walking') {
-            const dx =
-                this.pointerX -
-                this.posX;
-
-            const dy =
-                this.pointerY -
-                this.posY;
-
-            const distance =
-                Math.hypot(
-                    dx,
-                    dy
-                );
-
-            if (
-                distance <
-                this.MOUSE_TRIGGER_DISTANCE
-            ) {
-                this._startOpening();
-                return;
-            }
-        }
-
-        if (this.state === 'flying') {
-            this._updateChaseState();
-        }
-
-        if (this.state === 'closing') {
-            return;
+        switch (this._state) {
+        case 'walking':
+            this._walk(dt, k);
+            break;
+        case 'opening':
+            this._creep(k);
+            break;
+        case 'flying':
+            this._fly(dt);
+            break;
         }
     }
 
-    _updateChaseState() {
-        const dx =
-            this.pointerX -
-            this.posX;
+    _decide(dt) {
+        this._walkedFor += dt;
 
-        const dy =
-            this.pointerY -
-            this.posY;
-
-        const distance =
-            Math.hypot(
-                dx,
-                dy
-            );
-
-        const mouseIsClose =
-            distance <
-            this.CHASE_DISTANCE;
-
-        const mouseIsMoving =
-            this.pointerSpeed >
-            this.CHASE_POINTER_SPEED;
-
-        this.isBeingChased =
-            mouseIsClose &&
-            mouseIsMoving;
-
-        if (
-            mouseIsClose &&
-            mouseIsMoving
-        ) {
-            this.flightEscapeQueued =
-                true;
+        if (this._threatened()) {
+            this._takeOff(true);
+        } else if (this._walkedFor > 12 && Math.random() < 0.035 * dt) {
+            // Restless: hop to somewhere else for no particular reason.
+            this._takeOff(false);
         }
     }
 
-    _startOpening() {
-        if (
-            this.state !== 'walking'
-        ) {
-            return;
-        }
+    _threatened() {
+        const world = this.world;
+        const dx = this.x - world.pointerX;
+        const dy = this.y - world.pointerY;
+        const distance = Math.hypot(dx, dy);
 
-        this.state =
-            'opening';
+        if (distance < TOUCH_DISTANCE)
+            return true;
 
-        this.frameIndex =
-            0;
+        if (distance > ALERT_DISTANCE)
+            return false;
 
-        this.animationTime =
-            0;
-
-        this.container.set_size(
-            this.FLIGHT_SIZE,
-            this.FLIGHT_SIZE
-        );
-
-        this.icon.icon_size =
-            this.FLIGHT_SIZE;
-
-        this._setWingFrame(0);
-
-        this._prepareFlight();
+        const closing = (world.pointerVX * dx + world.pointerVY * dy) / distance;
+        return closing > ALERT_SPEED;
     }
 
-    _prepareFlight() {
-        this.monitor =
-            Main.layoutManager.primaryMonitor;
+    _takeOff(escape) {
+        this._state = 'opening';
+        this._frame = 0;
+        this._frameTimer = 0;
+        this.setFrame(this._frames.wings[0]);
+        this._planFlight(escape);
+    }
 
-        this.flightStartX =
-            this.posX;
+    _planFlight(escape) {
+        const world = this.world;
+        const monitor = world.monitor;
+        const flight = this._flight;
 
-        this.flightStartY =
-            this.posY;
+        const minX = monitor.x + FLIGHT_MARGIN;
+        const maxX = monitor.x + monitor.width - FLIGHT_MARGIN;
+        const minY = monitor.y + FLIGHT_MARGIN;
+        const maxY = monitor.y + monitor.height - FLIGHT_MARGIN;
+        const centerX = monitor.x + monitor.width / 2;
+        const centerY = monitor.y + monitor.height / 2;
 
-        const margin =
-            90;
+        flight.x0 = this.x;
+        flight.y0 = this.y;
 
-        const minX =
-            this.monitor.x +
-            margin;
+        // Preferred direction: away from the pointer when escaping,
+        // anywhere otherwise.
+        let dirX;
+        let dirY;
 
-        const minY =
-            this.monitor.y +
-            margin;
-
-        const maxX =
-            this.monitor.x +
-            this.monitor.width -
-            this.FLIGHT_SIZE -
-            margin;
-
-        const maxY =
-            this.monitor.y +
-            this.monitor.height -
-            this.FLIGHT_SIZE -
-            margin;
-
-        const centerX =
-            this.monitor.x +
-            this.monitor.width * 0.5;
-
-        const centerY =
-            this.monitor.y +
-            this.monitor.height * 0.5;
-
-        const awayX =
-            this.posX -
-            this.pointerX;
-
-        const awayY =
-            this.posY -
-            this.pointerY;
-
-        const awayDistance =
-            Math.hypot(
-                awayX,
-                awayY
-            );
-
-        let directionX;
-        let directionY;
-
-        if (awayDistance > 0.001) {
-            directionX =
-                awayX /
-                awayDistance;
-
-            directionY =
-                awayY /
-                awayDistance;
+        if (escape) {
+            dirX = this.x - world.pointerX;
+            dirY = this.y - world.pointerY;
         } else {
-            const randomAngle =
-                Math.random() *
-                Math.PI *
-                2;
-
-            directionX =
-                Math.cos(randomAngle);
-
-            directionY =
-                Math.sin(randomAngle);
+            const angle = random(0, Math.PI * 2);
+            dirX = Math.cos(angle);
+            dirY = Math.sin(angle);
         }
 
-        const distanceFromLeft =
-            this.posX -
-            minX;
+        let length = Math.hypot(dirX, dirY);
+        if (length < 0.001) {
+            const angle = random(0, Math.PI * 2);
+            dirX = Math.cos(angle);
+            dirY = Math.sin(angle);
+            length = 1;
+        }
+        dirX /= length;
+        dirY /= length;
 
-        const distanceFromRight =
-            maxX -
-            this.posX;
-
-        const distanceFromTop =
-            this.posY -
-            minY;
-
-        const distanceFromBottom =
-            maxY -
-            this.posY;
-
-        const edgeInfluence =
-            150;
-
+        // Stay clear of the edges and drift slightly towards the middle.
         let edgeX = 0;
         let edgeY = 0;
+        const left = (this.x - minX) / EDGE_INFLUENCE;
+        const right = (maxX - this.x) / EDGE_INFLUENCE;
+        const top = (this.y - minY) / EDGE_INFLUENCE;
+        const bottom = (maxY - this.y) / EDGE_INFLUENCE;
 
-        if (
-            distanceFromLeft <
-            edgeInfluence
-        ) {
-            const strength =
-                (
-                    edgeInfluence -
-                    distanceFromLeft
-                ) /
-                edgeInfluence;
+        if (left < 1)
+            edgeX += (1 - left) ** 2;
+        if (right < 1)
+            edgeX -= (1 - right) ** 2;
+        if (top < 1)
+            edgeY += (1 - top) ** 2;
+        if (bottom < 1)
+            edgeY -= (1 - bottom) ** 2;
 
-            edgeX +=
-                strength *
-                strength;
+        const toCenterX = centerX - this.x;
+        const toCenterY = centerY - this.y;
+        const toCenter = Math.hypot(toCenterX, toCenterY) || 1;
+        const wobble = random(0, Math.PI * 2);
+
+        const pull = escape ? 0.12 : 0.3;
+        const keep = escape ? 0.62 : 0.5;
+
+        let aimX = dirX * keep + edgeX * 0.9 + toCenterX / toCenter * pull +
+            Math.cos(wobble) * 0.24;
+        let aimY = dirY * keep + edgeY * 0.9 + toCenterY / toCenter * pull +
+            Math.sin(wobble) * 0.24;
+
+        const aimLength = Math.hypot(aimX, aimY);
+        if (aimLength > 0.001) {
+            aimX /= aimLength;
+            aimY /= aimLength;
         }
 
-        if (
-            distanceFromRight <
-            edgeInfluence
-        ) {
-            const strength =
-                (
-                    edgeInfluence -
-                    distanceFromRight
-                ) /
-                edgeInfluence;
+        const reach = escape ? random(340, 520) : random(220, 380);
+        let targetX = clamp(this.x + aimX * reach, minX, maxX);
+        let targetY = clamp(this.y + aimY * reach, minY, maxY);
 
-            edgeX -=
-                strength *
-                strength;
+        // Boxed in: fly towards the middle of the screen instead.
+        if (Math.hypot(targetX - this.x, targetY - this.y) < 80) {
+            const step = clamp(Math.min(monitor.width, monitor.height) * 0.25, 80, 220);
+
+            targetX = clamp(this.x + toCenterX / toCenter * step, minX, maxX);
+            targetY = clamp(this.y + toCenterY / toCenter * step, minY, maxY);
         }
 
-        if (
-            distanceFromTop <
-            edgeInfluence
-        ) {
-            const strength =
-                (
-                    edgeInfluence -
-                    distanceFromTop
-                ) /
-                edgeInfluence;
+        flight.x1 = targetX;
+        flight.y1 = targetY;
 
-            edgeY +=
-                strength *
-                strength;
-        }
-
-        if (
-            distanceFromBottom <
-            edgeInfluence
-        ) {
-            const strength =
-                (
-                    edgeInfluence -
-                    distanceFromBottom
-                ) /
-                edgeInfluence;
-
-            edgeY -=
-                strength *
-                strength;
-        }
-
-        const centerXForce =
-            centerX -
-            this.posX;
-
-        const centerYForce =
-            centerY -
-            this.posY;
-
-        const centerDistance =
-            Math.hypot(
-                centerXForce,
-                centerYForce
-            );
-
-        let centerXNormalized = 0;
-        let centerYNormalized = 0;
-
-        if (
-            centerDistance >
-            0.001
-        ) {
-            centerXNormalized =
-                centerXForce /
-                centerDistance;
-
-            centerYNormalized =
-                centerYForce /
-                centerDistance;
-        }
-
-        directionX =
-            directionX * 0.62 +
-            edgeX * 0.90 +
-            centerXNormalized * 0.12;
-
-        directionY =
-            directionY * 0.62 +
-            edgeY * 0.90 +
-            centerYNormalized * 0.12;
-
-        const randomDirection =
-            Math.random() *
-            Math.PI *
-            2;
-
-        directionX +=
-            Math.cos(
-                randomDirection
-            ) * 0.24;
-
-        directionY +=
-            Math.sin(
-                randomDirection
-            ) * 0.24;
-
-        const directionLength =
-            Math.hypot(
-                directionX,
-                directionY
-            );
-
-        if (
-            directionLength >
-            0.001
-        ) {
-            directionX /=
-                directionLength;
-
-            directionY /=
-                directionLength;
-        }
-
-        const distanceToFly =
-            this.FLIGHT_MIN_DISTANCE +
-            Math.random() *
-            (
-                this.FLIGHT_MAX_DISTANCE -
-                this.FLIGHT_MIN_DISTANCE
-            );
-
-        let targetX =
-            this.posX +
-            directionX *
-            distanceToFly;
-
-        let targetY =
-            this.posY +
-            directionY *
-            distanceToFly;
-
-        targetX =
-            Math.max(
-                minX,
-                Math.min(
-                    maxX,
-                    targetX
-                )
-            );
-
-        targetY =
-            Math.max(
-                minY,
-                Math.min(
-                    maxY,
-                    targetY
-                )
-            );
-
-        const targetDistance =
-            Math.hypot(
-                targetX -
-                this.posX,
-                targetY -
-                this.posY
-            );
-
-        if (
-            targetDistance <
-            80
-        ) {
-            const fallbackX =
-                centerX -
-                this.posX;
-
-            const fallbackY =
-                centerY -
-                this.posY;
-
-            const fallbackDistance =
-                Math.hypot(
-                    fallbackX,
-                    fallbackY
-                );
-
-            if (
-                fallbackDistance >
-                0.001
-            ) {
-                targetX =
-                    this.posX +
-                    (
-                        fallbackX /
-                        fallbackDistance
-                    ) *
-                    Math.min(
-                        220,
-                        Math.max(
-                            80,
-                            this.monitor.width *
-                            0.25
-                        )
-                    );
-
-                targetY =
-                    this.posY +
-                    (
-                        fallbackY /
-                        fallbackDistance
-                    ) *
-                    Math.min(
-                        220,
-                        Math.max(
-                            80,
-                            this.monitor.height *
-                            0.25
-                        )
-                    );
-
-                targetX =
-                    Math.max(
-                        minX,
-                        Math.min(
-                            maxX,
-                            targetX
-                        )
-                    );
-
-                targetY =
-                    Math.max(
-                        minY,
-                        Math.min(
-                            maxY,
-                            targetY
-                        )
-                    );
-            }
-        }
-
-        this.flightTargetX =
-            targetX;
-
-        this.flightTargetY =
-            targetY;
-
-        const directX =
-            targetX -
-            this.posX;
-
-        const directY =
-            targetY -
-            this.posY;
-
-        const directDistance =
-            Math.hypot(
-                directX,
-                directY
-            );
+        // Two control points give the flight a lazy S-shaped curve.
+        const directX = targetX - this.x;
+        const directY = targetY - this.y;
+        const directLength = Math.hypot(directX, directY);
 
         let normalX = 0;
         let normalY = 0;
-
-        if (
-            directDistance >
-            0.001
-        ) {
-            normalX =
-                -directY /
-                directDistance;
-
-            normalY =
-                directX /
-                directDistance;
+        if (directLength > 0.001) {
+            normalX = -directY / directLength;
+            normalY = directX / directLength;
         }
 
-        const randomSide =
-            Math.random() < 0.5
-                ? -1
-                : 1;
+        const side = Math.random() < 0.5 ? -1 : 1;
+        const bend1 = random(0.3, 0.6) *
+            clamp(directLength * 0.52, 80, 230) * side;
+        const bend2 = random(0.18, 0.4) *
+            clamp(directLength * 0.34, 50, 170) * -side;
 
-        const curveAmount =
-            (
-                0.30 +
-                Math.random() *
-                0.30
-            ) *
-            Math.min(
-                230,
-                Math.max(
-                    80,
-                    directDistance *
-                    0.52
-                )
-            ) *
-            randomSide;
+        const t1 = random(0.25, 0.35);
+        const t2 = random(0.72, 0.82);
 
-        const secondaryCurve =
-            (
-                0.18 +
-                Math.random() *
-                0.22
-            ) *
-            Math.min(
-                170,
-                Math.max(
-                    50,
-                    directDistance *
-                    0.34
-                )
-            ) *
-            -randomSide;
+        flight.c1x = clamp(this.x + directX * t1 + normalX * bend1, minX, maxX);
+        flight.c1y = clamp(this.y + directY * t1 + normalY * bend1, minY, maxY);
+        flight.c2x = clamp(this.x + directX * t2 + normalX * bend2, minX, maxX);
+        flight.c2y = clamp(this.y + directY * t2 + normalY * bend2, minY, maxY);
 
-        let controlX =
-            this.posX +
-            directX *
-            (
-                0.25 +
-                Math.random() *
-                0.10
-            ) +
-            normalX *
-            curveAmount;
-
-        let controlY =
-            this.posY +
-            directY *
-            (
-                0.25 +
-                Math.random() *
-                0.10
-            ) +
-            normalY *
-            curveAmount;
-
-        let control2X =
-            this.posX +
-            directX *
-            (
-                0.72 +
-                Math.random() *
-                0.10
-            ) +
-            normalX *
-            secondaryCurve;
-
-        let control2Y =
-            this.posY +
-            directY *
-            (
-                0.72 +
-                Math.random() *
-                0.10
-            ) +
-            normalY *
-            secondaryCurve;
-
-        controlX =
-            Math.max(
-                minX,
-                Math.min(
-                    maxX,
-                    controlX
-                )
-            );
-
-        controlY =
-            Math.max(
-                minY,
-                Math.min(
-                    maxY,
-                    controlY
-                )
-            );
-
-        control2X =
-            Math.max(
-                minX,
-                Math.min(
-                    maxX,
-                    control2X
-                )
-            );
-
-        control2Y =
-            Math.max(
-                minY,
-                Math.min(
-                    maxY,
-                    control2Y
-                )
-            );
-
-        this.flightControlX =
-            controlX;
-
-        this.flightControlY =
-            controlY;
-
-        this.flightControl2X =
-            control2X;
-
-        this.flightControl2Y =
-            control2Y;
-
-        this.flightDuration =
-            0.34 +
-            Math.random() *
-            0.10;
-
-        this.flightProgress =
-            0;
-
-        this.flightAngle =
-            Math.atan2(
-                directY,
-                directX
-            ) *
-            180 /
-            Math.PI;
-
-        this.flightEscapeQueued =
-            false;
+        flight.duration = escape ? random(0.34, 0.44) : random(0.5, 0.7);
+        flight.progress = 0;
+        flight.angle = Math.atan2(directY, directX) / RAD;
     }
 
     _startFlying() {
-        this.state =
-            'flying';
-
-        this.frameIndex =
-            0;
-
-        this.animationTime =
-            0;
-
-        this._setFlightFrame(0);
+        this._state = 'flying';
+        this._frame = 0;
+        this._frameTimer = 0;
+        this.setFrame(this._frames.flight[0]);
     }
 
-    _moveFlying(dt) {
-        this.flightProgress +=
-            dt /
-            this.flightDuration;
+    _creep(k) {
+        // Wings opening: barely moving yet.
+        const step = 0.16 * Math.min(1, k);
 
-        const t =
-            Math.min(
-                1,
-                this.flightProgress
-            );
-
-        const smoothT =
-            t * t *
-            t *
-            (
-                t *
-                (
-                    t * 6 -
-                    15
-                ) +
-                10
-            );
-
-        const oneMinus =
-            1 -
-            smoothT;
-
-        const x =
-            oneMinus *
-            oneMinus *
-            oneMinus *
-            this.flightStartX +
-
-            3 *
-            oneMinus *
-            oneMinus *
-            smoothT *
-            this.flightControlX +
-
-            3 *
-            oneMinus *
-            smoothT *
-            smoothT *
-            this.flightControl2X +
-
-            smoothT *
-            smoothT *
-            smoothT *
-            this.flightTargetX;
-
-        const y =
-            oneMinus *
-            oneMinus *
-            oneMinus *
-            this.flightStartY +
-
-            3 *
-            oneMinus *
-            oneMinus *
-            smoothT *
-            this.flightControlY +
-
-            3 *
-            oneMinus *
-            smoothT *
-            smoothT *
-            this.flightControl2Y +
-
-            smoothT *
-            smoothT *
-            smoothT *
-            this.flightTargetY;
-
-        const lookT =
-            Math.min(
-                1,
-                t + 0.035
-            );
-
-        const lookSmooth =
-            lookT *
-            lookT *
-            lookT *
-            (
-                lookT *
-                (
-                    lookT * 6 -
-                    15
-                ) +
-                10
-            );
-
-        const lookOneMinus =
-            1 -
-            lookSmooth;
-
-        const nextX =
-            lookOneMinus *
-            lookOneMinus *
-            lookOneMinus *
-            this.flightStartX +
-
-            3 *
-            lookOneMinus *
-            lookOneMinus *
-            lookSmooth *
-            this.flightControlX +
-
-            3 *
-            lookOneMinus *
-            lookSmooth *
-            lookSmooth *
-            this.flightControl2X +
-
-            lookSmooth *
-            lookSmooth *
-            lookSmooth *
-            this.flightTargetX;
-
-        const nextY =
-            lookOneMinus *
-            lookOneMinus *
-            lookOneMinus *
-            this.flightStartY +
-
-            3 *
-            lookOneMinus *
-            lookOneMinus *
-            lookSmooth *
-            this.flightControlY +
-
-            3 *
-            lookOneMinus *
-            lookSmooth *
-            lookSmooth *
-            this.flightControl2Y +
-
-            lookSmooth *
-            lookSmooth *
-            lookSmooth *
-            this.flightTargetY;
-
-        const moveX =
-            nextX -
-            x;
-
-        const moveY =
-            nextY -
-            y;
-
-        if (
-            Math.abs(moveX) +
-            Math.abs(moveY) >
-            0.001
-        ) {
-            const targetAngle =
-                Math.atan2(
-                    moveY,
-                    moveX
-                ) *
-                180 /
-                Math.PI;
-
-            this.flightAngle =
-                this._smoothAngle(
-                    this.flightAngle,
-                    targetAngle,
-                    0.28
-                );
-
-            this.angle =
-                this.flightAngle;
-        }
-
-        this.posX =
-            x;
-
-        this.posY =
-            y;
-
-        if (
-            this.flightProgress >= 1
-        ) {
-            this.posX =
-                this.flightTargetX;
-
-            this.posY =
-                this.flightTargetY;
-
-            this._decideAfterFlight();
-        }
+        this.x += Math.cos(this.heading * RAD) * step;
+        this.y += Math.sin(this.heading * RAD) * step;
     }
 
-    _decideAfterFlight() {
-        const dx =
-            this.pointerX -
-            this.posX;
+    _fly(dt) {
+        const flight = this._flight;
 
-        const dy =
-            this.pointerY -
-            this.posY;
+        flight.progress += dt / flight.duration;
 
-        const distance =
-            Math.hypot(
-                dx,
-                dy
-            );
+        const t = smootherstep(Math.min(1, flight.progress));
+        const ahead = smootherstep(Math.min(1, flight.progress + 0.035));
 
-        const mouseIsClose =
-            distance <
-            this.CHASE_DISTANCE;
+        const x = bezier(t, flight.x0, flight.c1x, flight.c2x, flight.x1);
+        const y = bezier(t, flight.y0, flight.c1y, flight.c2y, flight.y1);
+        const nextX = bezier(ahead, flight.x0, flight.c1x, flight.c2x, flight.x1);
+        const nextY = bezier(ahead, flight.y0, flight.c1y, flight.c2y, flight.y1);
 
-        const mouseIsMoving =
-            this.pointerSpeed >
-            this.CHASE_POINTER_SPEED;
+        const moveX = nextX - x;
+        const moveY = nextY - y;
 
-        if (
-            mouseIsClose &&
-            mouseIsMoving
-        ) {
-            this.isBeingChased =
-                true;
+        if (Math.abs(moveX) + Math.abs(moveY) > 0.001) {
+            const target = Math.atan2(moveY, moveX) / RAD;
 
-            this.flightEscapeQueued =
-                true;
+            flight.angle += angleDiff(target, flight.angle) * 0.28;
+            this.heading = flight.angle;
+        }
 
-            this.state =
-                'opening';
+        this.x = x;
+        this.y = y;
 
-            this.frameIndex =
-                0;
+        if (flight.progress >= 1)
+            this._land();
+    }
 
-            this.animationTime =
-                0;
+    _land() {
+        const flight = this._flight;
 
-            this.container.set_size(
-                this.FLIGHT_SIZE,
-                this.FLIGHT_SIZE
-            );
+        this.x = flight.x1;
+        this.y = flight.y1;
 
-            this.icon.icon_size =
-                this.FLIGHT_SIZE;
+        this._frameTimer = 0;
 
-            this._setWingFrame(0);
-
-            this._prepareFlight();
-
+        if (this._threatened()) {
+            // Still being chased, go again.
+            this._state = 'opening';
+            this._frame = 0;
+            this.setFrame(this._frames.wings[0]);
+            this._planFlight(true);
             return;
         }
 
-        this.isBeingChased =
-            false;
-
-        this.flightEscapeQueued =
-            false;
-
-        this._startClosing();
-    }
-
-    _startClosing() {
-        if (
-            this.state !== 'flying'
-        ) {
-            return;
-        }
-
-        this.state =
-            'closing';
-
-        this.frameIndex =
-            this.wingFrames.length -
-            1;
-
-        this.animationTime =
-            0;
-
-        this._setWingFrame(
-            this.frameIndex
-        );
+        this._state = 'closing';
+        this._frame = this._frames.wings.length - 1;
+        this.setFrame(this._frames.wings[this._frame]);
     }
 
     _startWalking() {
-        this.state =
-            'walking';
+        this._state = 'walking';
+        this._frame = 0;
+        this._frameTimer = 0;
+        this.setFrame(this._frames.walk[0]);
 
-        this.frameIndex =
-            0;
-
-        this.animationTime =
-            0;
-
-        this.container.set_size(
-            this.WALK_SIZE,
-            this.WALK_SIZE
-        );
-
-        this.icon.icon_size =
-            this.WALK_SIZE;
-
-        this._setWalkFrame(0);
-
-        this.angle +=
-            (
-                Math.random() -
-                0.5
-            ) *
-            70;
-
-        this.targetSpeed =
-            0.95 +
-            Math.random() *
-            0.75;
-
-        this.wanderTarget =
-            0;
-
-        this.targetAngularVelocity =
-            0;
-
-        this.isBeingChased =
-            false;
-
-        this.flightEscapeQueued =
-            false;
+        this.heading = (this.heading + (Math.random() - 0.5) * 70) % 360;
+        this._targetSpeed = random(0.95, 1.7);
+        this._driftTarget = 0;
+        this._pauseTimer = 0;
+        this._walkedFor = 0;
     }
 
-    _updateAnimation(dt) {
-        this.animationTime +=
-            dt;
+    _walk(dt, k) {
+        const world = this.world;
 
-        if (
-            this.state === 'walking'
-        ) {
-            if (
-                this.animationTime <
-                0.048
-            ) {
-                return;
-            }
+        this._turnTimer -= dt;
+        if (this._turnTimer <= 0) {
+            this._turnTimer = random(0.35, 1.1);
+            this._driftTarget = (Math.random() - 0.5) * 2.4;
 
-            this.animationTime =
-                0;
-
-            this.frameIndex =
-                (
-                    this.frameIndex +
-                    1
-                ) %
-                this.walkFrames.length;
-
-            this._setWalkFrame(
-                this.frameIndex
-            );
-
-            return;
+            if (Math.random() < 0.14)
+                this._pauseTimer = random(0.5, 2.2);
         }
 
-        if (
-            this.state === 'opening'
-        ) {
-            if (
-                this.animationTime <
-                0.032
-            ) {
+        const paused = this._pauseTimer > 0;
+        if (paused)
+            this._pauseTimer -= dt;
+
+        this._speedTimer -= dt;
+        if (this._speedTimer <= 0) {
+            this._speedTimer = random(0.8, 2.6);
+            this._targetSpeed = random(0.85, 1.75);
+        }
+
+        this._drift += (this._driftTarget - this._drift) * stepFactor(0.035, k);
+
+        let steer = 0;
+        if (!paused) {
+            steer = this._drift +
+                edgeSteer(this.x, this.y, this.heading, world.monitor, 110) * 0.22 +
+                this.separation() * 0.06;
+        }
+
+        this._turnRate += (steer - this._turnRate) * stepFactor(0.12, k);
+        this._turnRate = clamp(this._turnRate * decay(0.985, k), -4.5, 4.5);
+        this.heading = (this.heading + this._turnRate * k) % 360;
+
+        const target = paused ? 0 : this._targetSpeed;
+        this._speed += (target - this._speed) * stepFactor(paused ? 0.1 : 0.035, k);
+
+        const slowdown = 1 - Math.min(0.22, Math.abs(this._turnRate) / 22);
+        const step = this._speed * slowdown * k;
+
+        this.x += Math.cos(this.heading * RAD) * step;
+        this.y += Math.sin(this.heading * RAD) * step;
+    }
+
+    _animate(dt) {
+        const frames = this._frames;
+
+        this._frameTimer += dt;
+
+        switch (this._state) {
+        case 'walking':
+            if (this._speed < 0.08 || this._frameTimer < 0.048)
                 return;
-            }
 
-            this.animationTime =
-                0;
+            this._frameTimer = 0;
+            this._frame = (this._frame + 1) % frames.walk.length;
+            this.setFrame(frames.walk[this._frame]);
+            break;
 
-            this.frameIndex++;
+        case 'opening':
+            if (this._frameTimer < 0.032)
+                return;
 
-            if (
-                this.frameIndex >=
-                this.wingFrames.length
-            ) {
+            this._frameTimer = 0;
+            this._frame++;
+
+            if (this._frame >= frames.wings.length)
                 this._startFlying();
+            else
+                this.setFrame(frames.wings[this._frame]);
+            break;
+
+        case 'flying':
+            if (this._frameTimer < 0.018)
                 return;
-            }
 
-            this._setWingFrame(
-                this.frameIndex
-            );
+            this._frameTimer = 0;
+            this._frame = (this._frame + 1) % frames.flight.length;
+            this.setFrame(frames.flight[this._frame]);
+            break;
 
-            return;
-        }
-
-        if (
-            this.state === 'flying'
-        ) {
-            if (
-                this.animationTime <
-                0.018
-            ) {
+        case 'closing':
+            if (this._frameTimer < 0.032)
                 return;
-            }
 
-            this.animationTime =
-                0;
+            this._frameTimer = 0;
+            this._frame--;
 
-            this.frameIndex =
-                (
-                    this.frameIndex +
-                    1
-                ) %
-                this.flightFrames.length;
-
-            this._setFlightFrame(
-                this.frameIndex
-            );
-
-            return;
-        }
-
-        if (
-            this.state === 'closing'
-        ) {
-            if (
-                this.animationTime <
-                0.032
-            ) {
-                return;
-            }
-
-            this.animationTime =
-                0;
-
-            this.frameIndex--;
-
-            if (
-                this.frameIndex < 0
-            ) {
+            if (this._frame < 0)
                 this._startWalking();
-                return;
-            }
-
-            this._setWingFrame(
-                this.frameIndex
-            );
+            else
+                this.setFrame(frames.wings[this._frame]);
+            break;
         }
-    }
-
-    _setWalkFrame(index) {
-        if (!this.icon)
-            return;
-
-        this.icon.set_gicon(
-            this.walkIcons[index]
-        );
-    }
-
-    _setFlightFrame(index) {
-        if (!this.icon)
-            return;
-
-        this.icon.set_gicon(
-            this.flightIcons[index]
-        );
-    }
-
-    _setWingFrame(index) {
-        if (!this.icon)
-            return;
-
-        this.icon.set_gicon(
-            this.wingIcons[index]
-        );
-    }
-
-    _moveWalking(dt) {
-        this.directionTimer -=
-            dt;
-
-        if (
-            this.directionTimer <= 0
-        ) {
-            this.directionTimer =
-                0.35 +
-                Math.random() *
-                0.75;
-
-            this.wanderTarget =
-                (
-                    Math.random() -
-                    0.5
-                ) *
-                2.4;
-        }
-
-        this.wanderForce +=
-            (
-                this.wanderTarget -
-                this.wanderForce
-            ) *
-            0.035;
-
-        const edgeForce =
-            this._edgeAvoidance();
-
-        const edgeSteering =
-            edgeForce *
-            0.22;
-
-        this.targetAngularVelocity =
-            this.wanderForce +
-            edgeSteering;
-
-        this.angularVelocity +=
-            (
-                this.targetAngularVelocity -
-                this.angularVelocity
-            ) *
-            0.12;
-
-        this.angularVelocity *=
-            0.985;
-
-        this.angularVelocity =
-            Math.max(
-                -4.5,
-                Math.min(
-                    4.5,
-                    this.angularVelocity
-                )
-            );
-
-        this.angle +=
-            this.angularVelocity;
-
-        this.speedTimer -=
-            dt;
-
-        if (
-            this.speedTimer <= 0
-        ) {
-            this.speedTimer =
-                0.8 +
-                Math.random() *
-                1.8;
-
-            this.targetSpeed =
-                0.85 +
-                Math.random() *
-                0.9;
-        }
-
-        this.speed +=
-            (
-                this.targetSpeed -
-                this.speed
-            ) *
-            0.035;
-
-        const turnFactor =
-            1 -
-            Math.min(
-                0.22,
-                Math.abs(
-                    this.angularVelocity
-                ) /
-                22
-            );
-
-        const currentSpeed =
-            this.speed *
-            turnFactor;
-
-        const radians =
-            this.angle *
-            Math.PI /
-            180;
-
-        this.posX +=
-            Math.cos(
-                radians
-            ) *
-            currentSpeed;
-
-        this.posY +=
-            Math.sin(
-                radians
-            ) *
-            currentSpeed;
-    }
-
-    _moveOpening(dt) {
-        const radians =
-            this.angle *
-            Math.PI /
-            180;
-
-        const openingSpeed =
-            0.16 *
-            Math.min(
-                1,
-                dt * 60
-            );
-
-        this.posX +=
-            Math.cos(
-                radians
-            ) *
-            openingSpeed;
-
-        this.posY +=
-            Math.sin(
-                radians
-            ) *
-            openingSpeed;
-    }
-
-    _moveClosing(dt) {
-        return;
-    }
-
-    _edgeAvoidance() {
-        const monitor =
-            this.monitor;
-
-        const margin =
-            110;
-
-        let forceX =
-            0;
-
-        let forceY =
-            0;
-
-        const left =
-            this.posX -
-            monitor.x;
-
-        const right =
-            monitor.x +
-            monitor.width -
-            this.posX;
-
-        const top =
-            this.posY -
-            monitor.y;
-
-        const bottom =
-            monitor.y +
-            monitor.height -
-            this.posY;
-
-        if (
-            left < margin
-        ) {
-            const strength =
-                (
-                    margin -
-                    left
-                ) /
-                margin;
-
-            forceX +=
-                strength *
-                strength;
-        }
-
-        if (
-            right < margin
-        ) {
-            const strength =
-                (
-                    margin -
-                    right
-                ) /
-                margin;
-
-            forceX -=
-                strength *
-                strength;
-        }
-
-        if (
-            top < margin
-        ) {
-            const strength =
-                (
-                    margin -
-                    top
-                ) /
-                margin;
-
-            forceY +=
-                strength *
-                strength;
-        }
-
-        if (
-            bottom < margin
-        ) {
-            const strength =
-                (
-                    margin -
-                    bottom
-                ) /
-                margin;
-
-            forceY -=
-                strength *
-                strength;
-        }
-
-        if (
-            Math.abs(forceX) +
-            Math.abs(forceY) <
-            0.001
-        ) {
-            return 0;
-        }
-
-        const targetAngle =
-            Math.atan2(
-                forceY,
-                forceX
-            ) *
-            180 /
-            Math.PI;
-
-        return this._angleDiff(
-            targetAngle,
-            this.angle
-        );
-    }
-
-    _smoothAngle(
-        current,
-        target,
-        amount
-    ) {
-        const difference =
-            this._angleDiff(
-                target,
-                current
-            );
-
-        return current +
-            difference *
-            amount;
-    }
-
-    _angleDiff(
-        target,
-        current
-    ) {
-        let diff =
-            (
-                target -
-                current
-            ) %
-            360;
-
-        if (
-            diff > 180
-        ) {
-            diff -= 360;
-        }
-
-        if (
-            diff < -180
-        ) {
-            diff += 360;
-        }
-
-        return diff;
-    }
-
-    keepInsideMonitor() {
-        this.monitor =
-            Main.layoutManager.primaryMonitor;
-
-        const margin =
-            8;
-
-        const minX =
-            this.monitor.x +
-            margin;
-
-        const minY =
-            this.monitor.y +
-            margin;
-
-        const size =
-            this.state === 'walking'
-                ? this.WALK_SIZE
-                : this.FLIGHT_SIZE;
-
-        const maxX =
-            this.monitor.x +
-            this.monitor.width -
-            size -
-            margin;
-
-        const maxY =
-            this.monitor.y +
-            this.monitor.height -
-            size -
-            margin;
-
-        this.posX =
-            Math.max(
-                minX,
-                Math.min(
-                    maxX,
-                    this.posX
-                )
-            );
-
-        this.posY =
-            Math.max(
-                minY,
-                Math.min(
-                    maxY,
-                    this.posY
-                )
-            );
-    }
-
-    applyPosition() {
-        if (!this.container)
-            return;
-
-        this.container.set_position(
-            this.posX,
-            this.posY
-        );
-
-        if (this.icon) {
-            this.icon.rotation_angle_z =
-                this.angle + 90;
-        }
-    }
-
-    destroy() {
-        if (this.icon) {
-            this.icon.destroy();
-            this.icon = null;
-        }
-
-        if (this.container) {
-            this.container.destroy();
-            this.container = null;
-        }
-
-        this.walkFrames = null;
-        this.flightFrames = null;
-        this.wingFrames = null;
-
-        this.walkIcons = null;
-        this.flightIcons = null;
-        this.wingIcons = null;
     }
 }

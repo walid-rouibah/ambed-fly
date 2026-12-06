@@ -1,296 +1,317 @@
-import {
-    Extension,
-} from 'resource:///org/gnome/shell/extensions/extension.js';
-
-import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
-import {
-    Fly,
-} from './fly.js';
+import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import {
-    Ladybug,
-} from './ladybug.js';
+import {Fly} from './fly.js';
+import {Ladybug} from './ladybug.js';
+import {clamp, forEachNearbyCreature} from './util.js';
 
+const TICK_MS = 16;
+const MAX_CREATURES = 40;
+const MAX_FAILURES = 5;
+const CREATURE_CELL_SIZE = 64;
 
-export default class AmbedFly extends Extension {
-
+export default class AmbedFlyExtension extends Extension {
     enable() {
-        this.settings =
-            this.getSettings();
+        this._settings = this.getSettings();
+        this._frames = null;
+        this._creatures = [];
+        this._failures = 0;
+        this._firstKind = Math.random() < 0.5 ? 'fly' : 'ladybug';
+        this._lastWindow = null;
 
-        this.creatures = [];
+        const now = GLib.get_monotonic_time() / 1e6;
+        this._world = {
+            monitor: null,
+            creatures: this._creatures,
+            creatureGrid: new Map(),
+            creatureCellSize: CREATURE_CELL_SIZE,
+            now,
+            dt: 0.016,
+            k: 1,
+            pointerX: 0,
+            pointerY: 0,
+            pointerVX: 0,
+            pointerVY: 0,
+            pointerSpeed: 0,
+            windowMoved: false,
+            windowRect: {x: 0, y: 0, width: 0, height: 0},
+        };
 
-        this.lastTime =
-            GLib.get_monotonic_time() / 1000000;
+        const [x, y] = global.get_pointer();
+        this._world.pointerX = x;
+        this._world.pointerY = y;
 
-        this.settingsChangedId =
-            this.settings.connect(
-                'changed',
-                () => this._rebuild()
-            );
+        this._settingsId = this._settings.connect('changed', (_settings, key) => {
+            this._syncCreatures();
+        });
 
-        this._rebuild();
+        this._syncCreatures();
 
-
-        this.updateTimer =
-            GLib.timeout_add(
-                GLib.PRIORITY_DEFAULT,
-                16,
-                () => {
-                    if (!this.creatures)
-                        return GLib.SOURCE_REMOVE;
-
-                    const now =
-                        GLib.get_monotonic_time()
-                        / 1000000;
-
-                    let dt =
-                        now -
-                        this.lastTime;
-
-                    this.lastTime = now;
-
-                    dt = Math.max(
-                        0.008,
-                        Math.min(
-                            0.035,
-                            dt
-                        )
-                    );
-
-                    this._updateCreatures(
-                        now,
-                        dt
-                    );
-
-                    return GLib.SOURCE_CONTINUE;
-                }
-            );
+        this._timeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, TICK_MS, () => this._tick());
+        GLib.Source.set_name_by_id(this._timeoutId, '[ambed-fly] tick');
     }
 
-    _rebuild() {
-        this._destroyCreatures();
+    disable() {
+        if (this._timeoutId) {
+            GLib.Source.remove(this._timeoutId);
+            this._timeoutId = 0;
+        }
 
-        const type =
-            this.settings.get_string(
-                'creature-type'
-            );
+        if (this._settingsId) {
+            this._settings.disconnect(this._settingsId);
+            this._settingsId = 0;
+        }
 
-        const count =
-            Math.max(
-                1,
-                Math.min(
-                    6,
-                    this.settings.get_int(
-                        'creature-count'
-                    )
-                )
-            );
+        for (const creature of this._creatures)
+            creature.destroy();
 
-        if (type === 'both') {
-            this._createBalanced(
-                count
-            );
-        } else {
-            for (let i = 0; i < count; i++) {
-                this._createCreature(
-                    type
-                );
+        this._creatures = null;
+        this._frames = null;
+        this._world = null;
+        this._settings = null;
+        this._lastWindow = null;
+    }
+
+    _tick() {
+        if (!this._creatures) {
+            this._timeoutId = 0;
+            return GLib.SOURCE_REMOVE;
+        }
+
+        try {
+            this._step();
+            this._failures = 0;
+        } catch (e) {
+            console.error(e);
+
+            // A broken update would otherwise throw sixty times a second.
+            if (++this._failures >= MAX_FAILURES) {
+                this._timeoutId = 0;
+                return GLib.SOURCE_REMOVE;
             }
         }
+
+        return GLib.SOURCE_CONTINUE;
     }
 
-    _createBalanced(count) {
-        const firstType =
-            Math.random() < 0.5
-                ? 'fly'
-                : 'ladybug';
-
-        for (let i = 0; i < count; i++) {
-            let type;
-
-            if (count === 1) {
-                type = firstType;
-            } else if (i % 2 === 0) {
-                type = firstType;
-            } else {
-                type =
-                    firstType === 'fly'
-                        ? 'ladybug'
-                        : 'fly';
-            }
-
-            this._createCreature(
-                type
-            );
-        }
-    }
-
-    _createCreature(type) {
-        if (type === 'ladybug') {
-            this.creatures.push(
-                new Ladybug(this)
-            );
-        } else {
-            this.creatures.push(
-                new Fly(this)
-            );
-        }
-    }
-
-    _updateCreatures(now, dt) {
-        if (!this.creatures)
+    _step() {
+        if (!this._updateWorld())
             return;
 
-        for (const creature of this.creatures) {
-            creature.update(
-                now,
-                dt,
-                this.creatures
-            );
-        }
+        if (this._creatures.length === 0 && !this._syncCreatures())
+            return;
 
+        this._buildCreatureGrid();
+
+        for (const creature of this._creatures)
+            creature.update();
+
+        this._buildCreatureGrid();
         this._resolveCollisions();
 
-        for (const creature of this.creatures) {
-            creature.keepInsideMonitor();
+        for (const creature of this._creatures) {
+            creature.keepInside();
             creature.applyPosition();
         }
     }
 
+    _updateWorld() {
+        const monitor = Main.layoutManager.primaryMonitor;
+        if (!monitor)
+            return false;
+
+        const world = this._world;
+        const now = GLib.get_monotonic_time() / 1e6;
+        const dt = clamp(now - world.now, 0.008, 0.035);
+
+        world.monitor = monitor;
+        world.now = now;
+        world.dt = dt;
+        world.k = dt * 60;
+
+        // Pointer position and a smoothed velocity in pixels per second.
+        const [x, y] = global.get_pointer();
+
+        world.pointerVX = (x - world.pointerX) / dt * 0.35 + world.pointerVX * 0.65;
+        world.pointerVY = (y - world.pointerY) / dt * 0.35 + world.pointerVY * 0.65;
+        world.pointerSpeed = Math.hypot(world.pointerVX, world.pointerVY);
+        world.pointerX = x;
+        world.pointerY = y;
+
+        this._trackWindow(world);
+
+        return true;
+    }
+
+    // Flies get excited when the focused window is dragged around.
+    _trackWindow(world) {
+        world.windowMoved = false;
+
+        if (!this._creatures.some(creature => creature.kind === 'fly'))
+            return;
+
+        const window = global.display.focus_window;
+        if (!window || window.minimized) {
+            this._lastWindow = null;
+            return;
+        }
+
+        const rect = window.get_frame_rect();
+        const last = this._lastWindow;
+
+        if (last && (Math.abs(rect.x - last.x) > 1 || Math.abs(rect.y - last.y) > 1))
+            world.windowMoved = true;
+
+        this._lastWindow = {x: rect.x, y: rect.y};
+        world.windowRect.x = rect.x;
+        world.windowRect.y = rect.y;
+        world.windowRect.width = rect.width;
+        world.windowRect.height = rect.height;
+    }
+
+    _kindForIndex(index, type) {
+        if (type === 'ladybug')
+            return 'ladybug';
+        if (type === 'both')
+            return index % 2 === 0 ? this._firstKind : this._otherKind();
+        return 'fly';
+    }
+
+    _otherKind() {
+        return this._firstKind === 'fly' ? 'ladybug' : 'fly';
+    }
+
+    /**
+     * Brings the creatures in line with the settings. Existing creatures
+     * are kept as long as their kind still matches, so changing the count
+     * only adds or removes the ones at the end.
+     */
+    _syncCreatures() {
+        const type = this._settings.get_string('creature-type');
+        const count = clamp(this._settings.get_int('creature-count'), 1, MAX_CREATURES);
+        const desiredKinds = Array.from({length: count}, (_, index) =>
+            this._kindForIndex(index, type));
+
+        let keep = 0;
+
+        while (keep < desiredKinds.length && keep < this._creatures.length &&
+               this._creatures[keep].kind === desiredKinds[keep])
+            keep++;
+
+        for (const creature of this._creatures.splice(keep))
+            creature.destroy();
+
+        if (keep === desiredKinds.length)
+            return true;
+
+        if (!this._world.monitor)
+            this._world.monitor = Main.layoutManager.primaryMonitor;
+
+        if (!this._world.monitor)
+            return false;
+
+        for (let i = keep; i < desiredKinds.length; i++)
+            this._creatures.push(this._spawn(desiredKinds[i]));
+
+        return true;
+    }
+
+    _spawn(kind) {
+        const world = this._world;
+
+        switch (kind) {
+        case 'ladybug':
+            return new Ladybug(world, this._loadFrames());
+        default:
+            return new Fly(world, this._loadFrames().fly);
+        }
+    }
+
+    _buildCreatureGrid() {
+        const grid = this._world.creatureGrid;
+        grid.clear();
+
+        for (let i = 0; i < this._creatures.length; i++) {
+            const creature = this._creatures[i];
+            creature._spatialIndex = i;
+
+            const cellX = Math.floor(creature.x / CREATURE_CELL_SIZE);
+            const cellY = Math.floor(creature.y / CREATURE_CELL_SIZE);
+            const key = `${cellX},${cellY}`;
+            let bucket = grid.get(key);
+
+            if (!bucket) {
+                bucket = [];
+                grid.set(key, bucket);
+            }
+
+            bucket.push(creature);
+        }
+    }
+
+    // The frames are shared by every creature, so each file is loaded once.
+    _loadFrames() {
+        if (this._frames)
+            return this._frames;
+
+        const assets = this.dir.get_child('assets');
+        const load = (folder, names) => names.map(
+            name => Gio.FileIcon.new(assets.get_child(folder).get_child(name)));
+
+        this._frames = {
+            fly: load('fly_frame', ['fly_frame1.png', 'fly_frame2.png', 'fly_frame3.png']),
+            walk: load('ladybugs_1', ['ladybug_1.png', 'ladybug_2.png', 'ladybug_3.png']),
+            flight: load('ladybugs_2', ['ladybug_1.png', 'ladybug_2.png', 'ladybug_3.png']),
+            wings: load('ladybugs_2', ['ladybug_01.png', 'ladybug_02.png', 'ladybug_03.png']),
+        };
+
+        return this._frames;
+    }
+
     _resolveCollisions() {
-        const creatures =
-            this.creatures;
+        const creatures = this._creatures;
+        const world = this._world;
 
-        for (
-            let i = 0;
-            i < creatures.length;
-            i++
-        ) {
-            const a =
-                creatures[i];
+        if (creatures.length < 2)
+            return;
 
-            for (
-                let j = i + 1;
-                j < creatures.length;
-                j++
-            ) {
-                const b =
-                    creatures[j];
+        for (let i = 0; i < creatures.length; i++) {
+            const a = creatures[i];
 
-                if (
-                    !a.container ||
-                    !b.container
-                ) {
-                    continue;
-                }
+            forEachNearbyCreature(world, a.x, a.y, a.collisionRadius + 18, b => {
+                if (b._spatialIndex <= i)
+                    return;
 
-                const dx =
-                    b.posX -
-                    a.posX;
+                const dx = b.x - a.x;
+                const dy = b.y - a.y;
+                const distance = Math.hypot(dx, dy);
+                const minimum = a.collisionRadius + b.collisionRadius;
 
-                const dy =
-                    b.posY -
-                    a.posY;
-
-                const distance =
-                    Math.hypot(
-                        dx,
-                        dy
-                    );
-
-                const minimum =
-                    (
-                        a.collisionRadius +
-                        b.collisionRadius
-                    );
-
-                if (
-                    distance >= minimum
-                ) {
-                    continue;
-                }
+                if (distance >= minimum)
+                    return;
 
                 let nx;
                 let ny;
 
                 if (distance > 0.001) {
-                    nx =
-                        dx / distance;
-
-                    ny =
-                        dy / distance;
+                    nx = dx / distance;
+                    ny = dy / distance;
                 } else {
-                    const angle =
-                        Math.random() *
-                        Math.PI *
-                        2;
-
-                    nx =
-                        Math.cos(angle);
-
-                    ny =
-                        Math.sin(angle);
+                    const angle = Math.random() * Math.PI * 2;
+                    nx = Math.cos(angle);
+                    ny = Math.sin(angle);
                 }
 
-                const push =
-                    (
-                        minimum -
-                        distance
-                    ) * 0.55;
+                const push = (minimum - distance) * 0.55;
 
-                a.posX -=
-                    nx * push;
-
-                a.posY -=
-                    ny * push;
-
-                b.posX +=
-                    nx * push;
-
-                b.posY +=
-                    ny * push;
-            }
+                a.x -= nx * push;
+                a.y -= ny * push;
+                b.x += nx * push;
+                b.y += ny * push;
+            });
         }
-    }
-
-
-    _destroyCreatures() {
-        if (!this.creatures)
-            return;
-
-        for (const creature of this.creatures) {
-            creature.destroy();
-        }
-
-        this.creatures = [];
-    }
-
-
-    disable() {
-        if (this.updateTimer) {
-            GLib.Source.remove(
-                this.updateTimer
-            );
-
-            this.updateTimer = null;
-        }
-
-        if (
-            this.settings &&
-            this.settingsChangedId
-        ) {
-            this.settings.disconnect(
-                this.settingsChangedId
-            );
-
-            this.settingsChangedId = null;
-        }
-
-        this._destroyCreatures();
-
-        this.settings = null;
     }
 }

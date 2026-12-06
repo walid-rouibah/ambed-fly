@@ -1,15 +1,9 @@
 {
     "uuid": "ambed-fly@walid",
     "name": "Ambed Fly",
-    "description": "A lightweight animated insect extension for GNOME, featuring flies and ladybugs with natural movement and mouse interaction.",
-    "shell-version": [
-        "45",
-        "46",
-        "47",
-        "48",
-        "49",
-        "50"
-    ],
+    "description": "Animated flies and ladybugs wander across your desktop and react to the mouse pointer.",
+    "shell-version": ["45", "46", "47", "48", "49", "50", "51"],
     "url": "https://github.com/walid-rouibah/ambed-fly",
-    "settings-schema": "org.gnome.shell.extensions.ambed-fly"
+    "settings-schema": "org.gnome.shell.extensions.ambed-fly",
+    "version-name": "2.1"
 }

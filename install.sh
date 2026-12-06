@@ -1,42 +1,43 @@
-#!/bin/bash
+#!/usr/bin/env bash
 
-set -e
+set -Eeuo pipefail
 
 EXTENSION_UUID="ambed-fly@walid"
-INSTALL_DIR="$HOME/.local/share/gnome-shell/extensions/$EXTENSION_UUID"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-
-echo "Installing Ambed Fly..."
-
-mkdir -p "$INSTALL_DIR"
-
-cp -r \
-    "$SCRIPT_DIR/extension.js" \
-    "$SCRIPT_DIR/fly.js" \
-    "$SCRIPT_DIR/ladybug.js" \
-    "$SCRIPT_DIR/prefs.js" \
-    "$SCRIPT_DIR/metadata.json" \
-    "$SCRIPT_DIR/README.md" \
-    "$SCRIPT_DIR/LICENSE" \
-    "$SCRIPT_DIR/assets" \
-    "$SCRIPT_DIR/schemas" \
-    "$INSTALL_DIR/"
+INSTALL_DIR="${HOME}/.local/share/gnome-shell/extensions/${EXTENSION_UUID}"
 
 if ! command -v glib-compile-schemas >/dev/null 2>&1; then
-    echo "Error: glib-compile-schemas is not installed."
+    printf '%s\n' \
+        "Error: glib-compile-schemas is missing." \
+        "Install the GLib tools package for your Linux distribution, then retry." >&2
     exit 1
 fi
 
-glib-compile-schemas "$INSTALL_DIR/schemas"
+for file in extension.js creature.js fly.js ladybug.js util.js prefs.js metadata.json \
+    schemas/org.gnome.shell.extensions.ambed-fly.gschema.xml \
+    assets/fly_frame assets/ladybugs_1 assets/ladybugs_2; do
+    if [[ ! -e "${SCRIPT_DIR}/${file}" ]]; then
+        printf 'Error: Required project file not found: %s\n' "$file" >&2
+        exit 1
+    fi
+done
 
-if [ ! -f "$INSTALL_DIR/schemas/gschemas.compiled" ]; then
-    echo "Error: Failed to create gschemas.compiled."
-    exit 1
-fi
+mkdir -p "${INSTALL_DIR}/assets" "${INSTALL_DIR}/schemas"
 
-echo
-echo "Ambed Fly installed successfully."
-echo "Location: $INSTALL_DIR"
-echo
-echo "Open GNOME Extensions and enable Ambed Fly."
-echo "If GNOME does not detect the extension immediately, log out and log in again."
+for file in extension.js creature.js fly.js ladybug.js util.js prefs.js metadata.json; do
+    install -m 644 "${SCRIPT_DIR}/${file}" "${INSTALL_DIR}/${file}"
+done
+
+cp -a "${SCRIPT_DIR}/assets/fly_frame" \
+    "${SCRIPT_DIR}/assets/ladybugs_1" \
+    "${SCRIPT_DIR}/assets/ladybugs_2" \
+    "${INSTALL_DIR}/assets/"
+
+install -m 644 \
+    "${SCRIPT_DIR}/schemas/org.gnome.shell.extensions.ambed-fly.gschema.xml" \
+    "${INSTALL_DIR}/schemas/org.gnome.shell.extensions.ambed-fly.gschema.xml"
+
+glib-compile-schemas --strict "${INSTALL_DIR}/schemas"
+
+printf '\nAmbed Fly was installed successfully.\nLocation: %s\n' "$INSTALL_DIR"
+printf 'Log out of GNOME and log back in, then enable Ambed Fly in the Extensions app.\n'

@@ -1,31 +1,25 @@
 <?xml version="1.0" encoding="UTF-8"?>
-
 <schemalist>
+    <schema id="org.gnome.shell.extensions.ambed-fly"
+            path="/org/gnome/shell/extensions/ambed-fly/">
 
-    <schema
-        id="org.gnome.shell.extensions.ambed-fly"
-        path="/org/gnome/shell/extensions/ambed-fly/">
-
-        <key
-            name="creature-type"
-            type="s">
+        <key name="creature-type" type="s">
+            <choices>
+                <choice value="fly"/>
+                <choice value="ladybug"/>
+                <choice value="both"/>
+            </choices>
             <default>'fly'</default>
             <summary>Creature type</summary>
-            <description>
-                Choose which creatures appear on the desktop.
-            </description>
+            <description>Which creatures walk around the desktop: flies, ladybugs, or both.</description>
         </key>
 
-        <key
-            name="creature-count"
-            type="i">
+        <key name="creature-count" type="i">
+            <range min="1" max="40"/>
             <default>1</default>
             <summary>Creature count</summary>
-            <description>
-                Number of creatures shown on the desktop.
-            </description>
+            <description>How many flies or ladybugs are shown (1 to 40). The default is one.</description>
         </key>
 
     </schema>
-
 </schemalist>
