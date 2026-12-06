@@ -5,5 +5,5 @@
     "shell-version": ["45", "46", "47", "48", "49", "50", "51"],
     "url": "https://github.com/walid-rouibah/ambed-fly",
     "settings-schema": "org.gnome.shell.extensions.ambed-fly",
-    "version-name": "2.1"
+    "version-name": "3"
 }
