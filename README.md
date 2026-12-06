@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  Watch flies and ladybugs wander around your desktop and react to pointer movement.
+  Watch them wander around your screen and react to your mouse.
 </p>
 
 <p align="center">
@@ -22,36 +22,33 @@
 
 ## About
 
-Ambed Fly adds animated flies and ladybugs to your GNOME desktop.
+Ambed Fly adds small animated flies and ladybugs to your GNOME desktop.
 
-They wander around the screen, change direction smoothly, and react to nearby pointer movement. Flies also respond to moving windows.
+They wander around the screen, turn smoothly, and react when your mouse pointer gets close. Flies also react to moving windows.
 
-Choose flies, ladybugs, or a mixture of both, and set how many appear in the preferences.
+You can choose flies, ladybugs, or a mix of both, and decide how many appear.
 
 ---
 
 ## Features
 
 * Animated flies and ladybugs
-* Natural wandering and smooth direction changes
-* Pointer interaction
+* Natural wandering and smooth turns
+* Reacts to your mouse pointer
 * Flies react to moving windows
-* Adjustable creature type and count from 1 to 40
-* Subtle contact shadows add depth beneath each creature
+* Choose the type and the number (1 to 40) in the settings
+* Soft shadows under each creature
 * Lightweight and unobtrusive
-* Minimal design
 * Native GNOME Shell extension
 
 ---
 
 ## Compatibility
 
-Ambed Fly supports **GNOME Shell 45–51**.
-
-It is designed to work across Linux distributions using a compatible version of GNOME Shell.
+Works with **GNOME Shell 45 to 51** on any Linux distribution that uses GNOME (Ubuntu, Fedora, Debian, Arch, and others).
 
 <p align="center">
-  <img src="https://img.shields.io/badge/GNOME%20Shell-45%20to%2051-4A86CF?style=flat-square&logo=gnome&logoColor=white" alt="GNOME Shell 45–51">
+  <img src="https://img.shields.io/badge/GNOME%20Shell-45%20to%2051-4A86CF?style=flat-square&logo=gnome&logoColor=white" alt="GNOME Shell 45 to 51">
   <img src="https://img.shields.io/badge/Linux-Compatible-333333?style=flat-square&logo=linux&logoColor=white" alt="Linux">
 </p>
 
@@ -59,69 +56,79 @@ It is designed to work across Linux distributions using a compatible version of 
 
 ## Installation
 
-### GNOME Extensions
+### Option 1: Easy way (recommended)
 
-The recommended and easiest way to install Ambed Fly is through the official GNOME Extensions website.
+1. Open the extension page: **[Ambed Fly on GNOME Extensions](https://extensions.gnome.org/extension/10787/ambed-fly/)**
+2. Turn the switch to **ON** (or click **Install**).
+3. Done. No terminal needed.
+
+> If the switch does not appear, install the **GNOME Shell integration** browser add-on when the page asks for it, then refresh the page.
+
+### Option 2: Manual way (from GitHub)
+
+Use this only if Option 1 does not work for you.
+
+**Step 1.** Open a terminal and install the needed tools. Copy the line that matches your system:
+
+| System | Command |
+| --- | --- |
+| Ubuntu / Debian | `sudo apt install git libglib2.0-bin` |
+| Fedora | `sudo dnf install git glib2` |
+| Arch Linux | `sudo pacman -S git glib2` |
+
+> Not sure which one? If you use Ubuntu, take the first line.
+
+**Step 2.** Download the extension and install it:
+
+```bash
+git clone https://github.com/walid-rouibah/ambed-fly.git
+cd ambed-fly
+bash install.sh
+```
+
+**Step 3.** Restart your GNOME session so it can find the new extension:
+
+* **Most systems (Wayland):** log out, then log back in.
+* **X11 only:** press `Alt + F2`, type `r`, then press `Enter`.
+
+**Step 4.** Open the **Extensions** app (or **Extension Manager**), find **Ambed Fly**, and switch it **ON**.
+
+> Having a problem? If the installer says `glib-compile-schemas` is missing, go back to Step 1, install the tools, and run `bash install.sh` again from the `ambed-fly` folder.
+
+---
+
+## Settings
+
+Open the **Extensions** app, click the settings icon next to **Ambed Fly**, and choose:
+
+* The type: flies, ladybugs, or both
+* The number of creatures, from 1 to 40 (the default is 1)
+
+---
+
+## License
+
+Ambed Fly is open-source software licensed under the **GNU General Public License v3.0**.
+
+See the [LICENSE](LICENSE) file for details.
+
+---
+
+## Author
 
 <p align="center">
-  <a href="https://extensions.gnome.org/extension/10787/ambed-fly/">
-    <img src="https://img.shields.io/badge/Install%20Ambed%20Fly-4A86CF?style=for-the-badge&logo=gnome&logoColor=white" alt="Install Ambed Fly">
-  </a>
+  <strong>Walid Rouibah</strong>
 </p>
 
-Open the page, click **Install**, and enable the extension.
+<p align="center">
+  <i>Curiosity is the pulse of discovery.</i>
+</p>
 
-No terminal or manual installation is required.
+---
 
-### Manual Installation
+## For Developers
 
-These steps install the latest source version from GitHub. You need GNOME Shell
-45–51, Git, and the GLib schema compiler (`glib-compile-schemas`).
-
-1. Open a terminal.
-2. Install Git and the GLib tools for your distribution if they are not already
-   installed:
-
-   **Ubuntu or Debian**
-
-   ```bash
-   sudo apt install git libglib2.0-bin
-   ```
-
-   **Fedora**
-
-   ```bash
-   sudo dnf install git glib2
-   ```
-
-   **Arch Linux**
-
-   ```bash
-   sudo pacman -S git glib2
-   ```
-
-3. Download the project and run its installer:
-
-   ```bash
-   git clone https://github.com/walid-rouibah/ambed-fly.git
-   cd ambed-fly
-   bash install.sh
-   ```
-
-4. **Log out of your GNOME session and log back in.** This lets GNOME Shell
-   discover the newly installed extension.
-5. Open the **Extensions** app, find **Ambed Fly**, and switch it on.
-
-The installer places the extension in your user account, so administrator
-permissions are not needed for installation. It compiles the settings schema
-automatically. If the installer reports that `glib-compile-schemas` is missing,
-install the GLib tools package listed for your distribution and run
-`bash install.sh` again from the `ambed-fly` directory.
-
-### Build a GNOME Extensions package
-
-With `gnome-extensions` installed, create the upload bundle from the project
-root:
+To build the package for the GNOME Extensions website, run this from the project folder (requires `gnome-extensions`):
 
 ```bash
 gnome-extensions pack . \
@@ -135,31 +142,4 @@ gnome-extensions pack . \
   --force
 ```
 
-Upload `dist/ambed-fly@walid.shell-extension.zip` from your GNOME Extensions
-developer account. The package includes the runtime modules, artwork, and
-license; the generated schema cache is not included.
-
----
-
-## License
-
-Ambed Fly is open-source software licensed under the **GNU General Public License v3.0**.
-
-See the [LICENSE](LICENSE) file for the full license text.
-
----
-
-## Creature Count
-
-The default is one fly. Use the count slider in the extension preferences to
-choose any number from 1 to 40.
-
-## Author
-
-<p align="center">
-  <strong>Walid Rouibah</strong>
-</p>
-
-<p align="center">
-  <i>Curiosity is the pulse of discovery.</i>
-</p>
+Then upload `dist/ambed-fly@walid.shell-extension.zip` to your GNOME Extensions developer account.
